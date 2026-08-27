@@ -13,7 +13,7 @@
 <body>
 
     <!-- Interfaz de Usuario / HUD -->
-    <div id="hud" class="absolute inset-0 pointer-events-none flex flex-col justify-between p-4 z-10">
+    <div id="hud" class="absolute inset-0 pointer-events-none flex flex-col justify-between p-4 z-10 hidden">
         <div class="flex justify-between items-center bg-slate-900/80 backdrop-blur p-3 rounded-xl border border-slate-700 shadow-lg pointer-events-auto">
             <div>
                 <h1 class="font-black text-red-500 tracking-wider text-lg">ZOMBIE SURVIVAL 2D</h1>
@@ -56,7 +56,7 @@
                 </button>
             </div>
 
-            <button onclick="startGame()" class="w-full py-4 bg-red-600 hover:bg-red-700 font-black rounded-xl shadow-lg transition tracking-wide text-white uppercase">
+            <button onclick="startGame()" class="w-full py-4 bg-red-600 hover:bg-red-700 font-black rounded-xl shadow-lg transition tracking-wide text-white uppercase cursor-pointer">
                 Comenzar Partida
             </button>
         </div>
@@ -69,14 +69,13 @@
         import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
         import { getFirestore, collection, doc, setDoc, onSnapshot, serverTimestamp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
-        // Configuración de Firebase
+        // Configuración de Firebase segura fuera del scope de eventos pesados
         const firebaseConfig = JSON.parse(__firebase_config);
         const app = initializeApp(firebaseConfig);
         const auth = getAuth(app);
         const db = getFirestore(app);
         const appId = typeof __app_id !== 'undefined' ? __app_id : 'zombie-game-2d-default';
 
-        let currentUser = null;
         let selectedChar = 'Drake';
         let playerName = 'Superviviente';
         let gameActive = false;
@@ -90,9 +89,14 @@
         window.startGame = () => {
             playerName = document.getElementById('player-name-input').value || 'Superviviente';
             document.getElementById('lobby').style.display = 'none';
+            document.getElementById('hud').classList.remove('hidden');
             gameActive = true;
-            initGameEngine();
-            initFirebaseMultiplayer();
+            
+            // Inicializar motor y multijugador con retraso imperceptible para liberar el hilo principal
+            setTimeout(() => {
+                initGameEngine();
+                initFirebaseMultiplayer();
+            }, 50);
         };
 
         // --- Motor de Juego 2D ---
@@ -131,6 +135,7 @@
         }
 
         function resizeCanvas() {
+            if (!canvas) return;
             canvas.width = window.innerWidth;
             canvas.height = window.innerHeight;
         }
@@ -158,25 +163,28 @@
             });
         }
 
-        // --- Lógica Multijugador Firebase ---
+        // --- Lógica Multijugador Firebase Optimizada ---
         function initFirebaseMultiplayer() {
             const authenticate = async () => {
-                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
-                    await signInWithCustomToken(auth, __initial_auth_token);
-                } else {
-                    await signInAnonymously(auth);
+                try {
+                    if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                        await signInWithCustomToken(auth, __initial_auth_token);
+                    } else {
+                        await signInAnonymously(auth);
+                    }
+                } catch (err) {
+                    console.error("Error de autenticación:", err);
                 }
             };
             authenticate();
 
             onAuthStateChanged(auth, async (user) => {
                 if (!user) return;
-                currentUser = user;
                 document.getElementById('room-status').innerText = `ID: ${user.uid.substring(0, 6)} | Rol: ${selectedChar}`;
 
                 const myRef = doc(db, 'artifacts', appId, 'public', 'data', 'user_' + user.uid);
 
-                // Enviar posición propia cada 100ms
+                // Enviar posición propia cada 150ms para no saturar la red
                 setInterval(async () => {
                     if (!gameActive) return;
                     try {
@@ -188,7 +196,7 @@
                             updated: serverTimestamp()
                         }, { merge: true });
                     } catch (e) {}
-                }, 100);
+                }, 150);
 
                 // Escuchar a otros jugadores en tiempo real
                 const collectionRef = collection(db, 'artifacts', appId, 'public', 'data');
