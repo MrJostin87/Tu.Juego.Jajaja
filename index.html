@@ -7,7 +7,7 @@
     <script src="https://cdn.tailwindcss.com"></script>
     <style>
         body { margin: 0; overflow: hidden; background: #0f172a; color: white; font-family: system-ui, sans-serif; user-select: none; }
-        canvas { display: block; background: #1e293b; }
+        canvas { display: block; background: #1e293b; width: 100vw; height: 100vh; }
     </style>
 </head>
 <body>
@@ -48,15 +48,15 @@
             </div>
 
             <div class="grid grid-cols-2 gap-4 mb-6">
-                <button onclick="selectCharacter('Drake')" id="char-Drake" class="p-4 rounded-xl border-2 border-red-500 bg-red-950/20 text-center font-bold transition">
+                <button type="button" onclick="selectCharacter('Drake')" id="char-Drake" class="p-4 rounded-xl border-2 border-red-500 bg-red-950/20 text-center font-bold transition cursor-pointer">
                     🪖 Drake<br><span class="text-[10px] text-slate-400 font-normal">Soldado Rudo</span>
                 </button>
-                <button onclick="selectCharacter('Gabriela')" id="char-Gabriela" class="p-4 rounded-xl border-2 border-slate-700 bg-slate-800/40 text-center font-bold transition">
+                <button type="button" onclick="selectCharacter('Gabriela')" id="char-Gabriela" class="p-4 rounded-xl border-2 border-slate-700 bg-slate-800/40 text-center font-bold transition cursor-pointer">
                     ⚡ Gabriela<br><span class="text-[10px] text-slate-400 font-normal">Exploradora Ágil</span>
                 </button>
             </div>
 
-            <button onclick="startGame()" class="w-full py-4 bg-red-600 hover:bg-red-700 font-black rounded-xl shadow-lg transition tracking-wide text-white uppercase cursor-pointer">
+            <button type="button" onclick="startGame()" class="w-full py-4 bg-red-600 hover:bg-red-700 font-black rounded-xl shadow-lg transition tracking-wide text-white uppercase cursor-pointer">
                 Comenzar Partida
             </button>
         </div>
@@ -69,7 +69,7 @@
         import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
         import { getFirestore, collection, doc, setDoc, onSnapshot, serverTimestamp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
-        // Configuración de Firebase segura fuera del scope de eventos pesados
+        // Configuración de Firebase
         const firebaseConfig = JSON.parse(__firebase_config);
         const app = initializeApp(firebaseConfig);
         const auth = getAuth(app);
@@ -87,16 +87,15 @@
         };
 
         window.startGame = () => {
-            playerName = document.getElementById('player-name-input').value || 'Superviviente';
+            const nameInput = document.getElementById('player-name-input').value.trim();
+            if (nameInput) playerName = nameInput;
+
             document.getElementById('lobby').style.display = 'none';
             document.getElementById('hud').classList.remove('hidden');
-            gameActive = true;
             
-            // Inicializar motor y multijugador con retraso imperceptible para liberar el hilo principal
-            setTimeout(() => {
-                initGameEngine();
-                initFirebaseMultiplayer();
-            }, 50);
+            gameActive = true;
+            initGameEngine();
+            initFirebaseMultiplayer();
         };
 
         // --- Motor de Juego 2D ---
@@ -118,18 +117,21 @@
             window.addEventListener('resize', resizeCanvas);
             window.addEventListener('keydown', (e) => keys[e.key.toLowerCase()] = true);
             window.addEventListener('keyup', (e) => keys[e.key.toLowerCase()] = false);
+            
             canvas.addEventListener('mousemove', (e) => {
                 const rect = canvas.getBoundingClientRect();
                 mouse.x = e.clientX - rect.left;
                 mouse.y = e.clientY - rect.top;
             });
+            
             canvas.addEventListener('click', () => {
                 if (!gameActive) return;
                 shootBullet();
             });
 
-            // Generar oleadas de zombies locales
-            setInterval(spawnZombie, 3000);
+            setInterval(() => {
+                if (gameActive) spawnZombie();
+            }, 3000);
 
             gameLoop();
         }
@@ -138,10 +140,11 @@
             if (!canvas) return;
             canvas.width = window.innerWidth;
             canvas.height = window.innerHeight;
+            player.x = canvas.width / 2;
+            player.y = canvas.height / 2;
         }
 
         function spawnZombie() {
-            if (!gameActive) return;
             const edge = Math.floor(Math.random() * 4);
             let zx, zy;
             if (edge === 0) { zx = Math.random() * canvas.width; zy = -30; }
@@ -163,7 +166,7 @@
             });
         }
 
-        // --- Lógica Multijugador Firebase Optimizada ---
+        // --- Lógica Multijugador Firebase ---
         function initFirebaseMultiplayer() {
             const authenticate = async () => {
                 try {
@@ -172,9 +175,7 @@
                     } else {
                         await signInAnonymously(auth);
                     }
-                } catch (err) {
-                    console.error("Error de autenticación:", err);
-                }
+                } catch (err) {}
             };
             authenticate();
 
@@ -184,7 +185,6 @@
 
                 const myRef = doc(db, 'artifacts', appId, 'public', 'data', 'user_' + user.uid);
 
-                // Enviar posición propia cada 150ms para no saturar la red
                 setInterval(async () => {
                     if (!gameActive) return;
                     try {
@@ -198,7 +198,6 @@
                     } catch (e) {}
                 }, 150);
 
-                // Escuchar a otros jugadores en tiempo real
                 const collectionRef = collection(db, 'artifacts', appId, 'public', 'data');
                 onSnapshot(collectionRef, (snapshot) => {
                     snapshot.docChanges().forEach((change) => {
@@ -227,29 +226,24 @@
         }
 
         function update() {
-            // Movimiento del Jugador
             if (keys['w'] || keys['arrowup']) player.y -= player.speed;
             if (keys['s'] || keys['arrowdown']) player.y += player.speed;
             if (keys['a'] || keys['arrowleft']) player.x -= player.speed;
             if (keys['d'] || keys['arrowright']) player.x += player.speed;
 
-            // Limitar al canvas
             player.x = Math.max(player.radius, Math.min(canvas.width - player.radius, player.x));
             player.y = Math.max(player.radius, Math.min(canvas.height - player.radius, player.y));
 
-            // Actualizar balas
             for (let i = bullets.length - 1; i >= 0; i--) {
                 let b = bullets[i];
                 b.x += b.dx;
                 b.y += b.dy;
 
-                // Fuera de pantalla
                 if (b.x < 0 || b.x > canvas.width || b.y < 0 || b.y > canvas.height) {
                     bullets.splice(i, 1);
                     continue;
                 }
 
-                // Colisión bala con zombie
                 for (let j = zombies.length - 1; j >= 0; j--) {
                     let z = zombies[j];
                     let dist = Math.hypot(b.x - z.x, b.y - z.y);
@@ -263,14 +257,12 @@
                 }
             }
 
-            // Actualizar zombies
             for (let i = zombies.length - 1; i >= 0; i--) {
                 let z = zombies[i];
                 let angle = Math.atan2(player.y - z.y, player.x - z.x);
                 z.x += Math.cos(angle) * z.speed;
                 z.y += Math.sin(angle) * z.speed;
 
-                // Colisión zombie con jugador local
                 let dist = Math.hypot(player.x - z.x, player.y - z.y);
                 if (dist < player.radius + z.radius) {
                     hp -= 0.4;
@@ -284,9 +276,9 @@
         }
 
         function render() {
+            if (!ctx) return;
             ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-            // Dibujar cuadrícula de fondo simulando ruinas
             ctx.strokeStyle = '#273548';
             ctx.lineWidth = 1;
             const gridSize = 50;
@@ -297,7 +289,6 @@
                 ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(canvas.width, y); ctx.stroke();
             }
 
-            // Dibujar otros jugadores
             for (let id in remotePlayers) {
                 let rp = remotePlayers[id];
                 ctx.fillStyle = rp.char === 'Drake' ? '#3b82f6' : '#10b981';
@@ -308,14 +299,12 @@
                 ctx.strokeStyle = '#ffffff';
                 ctx.stroke();
 
-                // Nombre y rol
                 ctx.fillStyle = '#ffffff';
                 ctx.font = '10px sans-serif';
                 ctx.textAlign = 'center';
                 ctx.fillText(`${rp.name} (${rp.char})`, rp.x, rp.y - 22);
             }
 
-            // Dibujar Jugador Local
             ctx.fillStyle = selectedChar === 'Drake' ? '#2563eb' : '#059669';
             ctx.beginPath();
             ctx.arc(player.x, player.y, player.radius, 0, Math.PI * 2);
@@ -324,20 +313,17 @@
             ctx.strokeStyle = '#f8fafc';
             ctx.stroke();
 
-            // Línea de mira hacia el mouse
             ctx.strokeStyle = 'rgba(255, 255, 255, 0.4)';
             ctx.beginPath();
             ctx.moveTo(player.x, player.y);
             ctx.lineTo(mouse.x, mouse.y);
             ctx.stroke();
 
-            // Nombre del jugador local
             ctx.fillStyle = '#ffffff';
             ctx.font = '11px sans-serif';
             ctx.textAlign = 'center';
             ctx.fillText(`${playerName} (Tú)`, player.x, player.y - 22);
 
-            // Dibujar Balas
             ctx.fillStyle = '#facc15';
             bullets.forEach(b => {
                 ctx.beginPath();
@@ -345,7 +331,6 @@
                 ctx.fill();
             });
 
-            // Dibujar Zombies
             ctx.fillStyle = '#166534';
             zombies.forEach(z => {
                 ctx.beginPath();
