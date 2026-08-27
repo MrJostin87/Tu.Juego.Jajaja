@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Apocalipsis Zombie 3D - Multijugador</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { margin: 0; overflow: hidden; font-family: sans-serif; user-select: none; background: #111; color: white; }
+        #hud { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; display: flex; flex-direction: column; justify-content: space-between; padding: 20px; box-sizing: border-box; }
+        .interactive { pointer-events: auto; }
+    </style>
+</head>
+<body>
+
+    <div id="hud">
+        <div class="flex justify-between items-center bg-black/60 p-4 rounded-xl backdrop-blur border border-red-900/50">
+            <div>
+                <h1 class="text-xl font-bold text-red-500 uppercase tracking-widest">Apocalipsis Zombie</h1>
+                <p id="room-info" class="text-xs text-gray-400">Sala: Conectando...</p>
+            </div>
+            <div class="flex gap-4 text-center">
+                <div class="bg-red-950/80 px-4 py-1 rounded border border-red-700">
+                    <span class="text-xs text-red-300 block">VIDA</span>
+                    <span id="hp-val" class="font-bold text-lg">100</span>
+                </div>
+                <div class="bg-zinc-900 px-4 py-1 rounded border border-zinc-700">
+                    <span class="text-xs text-gray-400 block">PUNTOS</span>
+                    <span id="score-val" class="font-bold text-lg">0</span>
+                </div>
+            </div>
+        </div>
+
+        <div id="lobby" class="absolute inset-0 bg-black/90 flex flex-col items-center justify-center interactive z-50">
+            <div class="bg-zinc-900 border border-zinc-800 p-8 rounded-2xl max-w-md w-full text-center shadow-2xl">
+                <h2 class="text-3xl font-black text-red-600 mb-2">SOBREVIVE</h2>
+                <p class="text-sm text-gray-400 mb-6">Elige tu personaje y entra al combate multijugador</p>
+                
+                <div class="mb-6 text-left">
+                    <label class="block text-xs uppercase text-gray-400 font-bold mb-2">Tu Nombre:</label>
+                    <input type="text" id="player-name" value="Superviviente" class="w-full bg-zinc-800 border border-zinc-700 rounded p-3 text-white focus:outline-none focus:border-red-500">
+                </div>
+
+                <div class="grid grid-cols-2 gap-4 mb-6">
+                    <button onclick="selectChar('Drake')" id="btn-Drake" class="p-4 rounded-xl border-2 border-red-600 bg-red-950/30 transition text-center font-bold">
+                        🪖 Drake<br><span class="text-xs text-gray-400 font-normal">Combatiente</span>
+                    </button>
+                    <button onclick="selectChar('Gabriela')" id="btn-Gabriela" class="p-4 rounded-xl border-2 border-zinc-700 bg-zinc-800/50 transition text-center font-bold">
+                        ⚡ Gabriela<br><span class="text-xs text-gray-400 font-normal">Exploradora</span>
+                    </button>
+                </div>
+
+                <button onclick="startGame()" class="w-full py-4 bg-red-600 hover:bg-red-700 text-white font-bold rounded-xl shadow-lg transition uppercase tracking-wider">
+                    Entrar al Apocalipsis
+                </button>
+            </div>
+        </div>
+
+        <div class="bg-black/40 p-3 rounded-lg backdrop-blur text-xs text-gray-400 max-w-xs self-start border border-white/5">
+            <b>Controles:</b> WASD para moverte, Mouse para mirar, Click Izquierdo para Disparar.
+        </div>
+    </div>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, collection, doc, setDoc, onSnapshot, deleteDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // Configuración Firebase
+        const firebaseConfig = JSON.parse(__firebase_config);
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'zombie-game-default';
+
+        let currentUser = null;
+        let selectedCharacter = 'Drake';
+        let playerName = 'Superviviente';
+        let gameStarted = false;
+
+        window.selectChar = (char) => {
+            selectedCharacter = char;
+            document.getElementById('btn-Drake').style.borderColor = char === 'Drake' ? '#dc2626' : '#3f3f46';
+            document.getElementById('btn-Gabriela').style.borderColor = char === 'Gabriela' ? '#dc2626' : '#3f3f46';
+        };
+
+        window.startGame = async () => {
+            playerName = document.getElementById('player-name').value || 'Superviviente';
+            document.getElementById('lobby').style.display = 'none';
+            gameStarted = true;
+            initThreeJS();
+            initFirebaseMultiplayer();
+        };
+
+        // --- Three.js Game Setup ---
+        let scene, camera, renderer, playerMesh;
+        let playersMap = {};
+        let bullets = [];
+        let zombies = [];
+        let hp = 100;
+        let score = 0;
+        const keys = {};
+
+        function initThreeJS() {
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x0a0a0a);
+            scene.fog = new THREE.FogExp2(0x0a0a0a, 0.025);
+
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            document.body.appendChild(renderer.domElement);
+
+            // Luz ambiental y direccional
+            const ambientLight = new THREE.AmbientLight(0x333333);
+            scene.add(ambientLight);
+            const dirLight = new THREE.DirectionalLight(0xffffff, 0.5);
+            dirLight.position.set(20, 40, 20);
+            scene.add(dirLight);
+
+            // Suelo (Mapa de Ruinas)
+            const floorGeo = new THREE.PlaneGeometry(150, 150);
+            const floorMat = new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.9 });
+            const floor = new THREE.Mesh(floorGeo, floorMat);
+            floor.rotation.x = -Math.PI / 2;
+            scene.add(floor);
+
+            // Crear obstáculos (Edificios destruidos)
+            for (let i = 0; i < 20; i++) {
+                const w = Math.random() * 6 + 4;
+                const h = Math.random() * 12 + 4;
+                const d = Math.random() * 6 + 4;
+                const bGeo = new THREE.BoxGeometry(w, h, d);
+                const bMat = new THREE.MeshStandardMaterial({ color: 0x2b2b2b, roughness: 0.7 });
+                const building = new THREE.Mesh(bGeo, bMat);
+                building.position.set((Math.random() - 0.5) * 120, h / 2, (Math.random() - 0.5) * 120);
+                scene.add(building);
+            }
+
+            // Crear el jugador local
+            playerMesh = createCharacterModel(selectedCharacter);
+            playerMesh.position.set(0, 1, 0);
+            scene.add(playerMesh);
+
+            // Eventos de teclado y mouse
+            window.addEventListener('keydown', (e) => keys[e.key.toLowerCase()] = true);
+            window.addEventListener('keyup', (e) => keys[e.key.toLowerCase()] = false);
+            window.addEventListener('click', () => {
+                if (!gameStarted) return;
+                shootBullet();
+            });
+
+            window.addEventListener('resize', () => {
+                camera.aspect = window.innerWidth / window.innerHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(window.innerWidth, window.innerHeight);
+            });
+
+            // Generar Zombies locales periódicamente
+            setInterval(spawnZombie, 4000);
+
+            animate();
+        }
+
+        function createCharacterModel(type) {
+            const group = new THREE.Group();
+            // Cuerpo
+            const bodyGeo = new THREE.BoxGeometry(0.8, 1.2, 0.4);
+            const bodyMat = new THREE.MeshStandardMaterial({ color: type === 'Drake' ? 0x1e3a8a : 0x065f46 });
+            const body = new THREE.Mesh(bodyGeo, bodyMat);
+            body.position.y = 0.6;
+            group.add(body);
+
+            // Cabeza
+            const headGeo = new THREE.BoxGeometry(0.5, 0.5, 0.5);
+            const headMat = new THREE.MeshStandardMaterial({ color: 0xfde047 });
+            const head = new THREE.Mesh(headGeo, headMat);
+            head.position.y = 1.45;
+            group.add(head);
+
+            return group;
+        }
+
+        function spawnZombie() {
+            if (!gameStarted) return;
+            const zGeo = new THREE.BoxGeometry(0.9, 1.6, 0.5);
+            const zMat = new THREE.MeshStandardMaterial({ color: 0x166534 });
+            const zombie = new THREE.Mesh(zGeo, zMat);
+            
+            const angle = Math.random() * Math.PI * 2;
+            const radius = 60;
+            zombie.position.set(Math.cos(angle) * radius, 0.8, Math.sin(angle) * radius);
+            scene.add(zombie);
+            zombies.push(zombie);
+        }
+
+        function shootBullet() {
+            const bGeo = new THREE.SphereGeometry(0.15, 8, 8);
+            const bMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
+            const bullet = new THREE.Mesh(bGeo, bMat);
+            
+            bullet.position.copy(playerMesh.position);
+            bullet.position.y += 1;
+            
+            // Dirección hacia adelante del jugador
+            const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(playerMesh.quaternion);
+            bullet.userData = { dir: dir, speed: 1.5 };
+            
+            scene.add(bullet);
+            bullets.push(bullet);
+        }
+
+        // --- Multiplayer Logic with Firebase ---
+        function initFirebaseMultiplayer() {
+            const initAuthFlow = async () => {
+                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                    await signInWithCustomToken(auth, __initial_auth_token);
+                } else {
+                    await signInAnonymously(auth);
+                }
+            };
+            initAuthFlow();
+
+            onAuthStateChanged(auth, async (user) => {
+                if (!user) return;
+                currentUser = user;
+                document.getElementById('room-info').innerText = `ID: ${user.uid.substring(0, 6)} | Rol: ${selectedCharacter}`;
+
+                const myDocRef = doc(db, 'artifacts', appId, 'public', 'data', 'players_' + user.uid);
+
+                // Actualizar posición propia cada 100ms
+                setInterval(async () => {
+                    if (!playerMesh) return;
+                    try {
+                        await setDoc(myDocRef, {
+                            name: playerName,
+                            char: selectedCharacter,
+                            x: playerMesh.position.x,
+                            z: playerMesh.position.z,
+                            rot: playerMesh.rotation.y,
+                            updated: serverTimestamp()
+                        }, { merge: true });
+                    } catch(e) {}
+                }, 100);
+
+                // Escuchar otros jugadores
+                const playersCol = collection(db, 'artifacts', appId, 'public', 'data');
+                onSnapshot(playersCol, (snapshot) => {
+                    snapshot.docChanges().forEach((change) => {
+                        const data = change.doc.data();
+                        const id = change.doc.id;
+
+                        if (id.startsWith('players_') && id !== 'players_' + user.uid) {
+                            if (change.type === 'removed') {
+                                if (playersMap[id]) {
+                                    scene.remove(playersMap[id]);
+                                    delete playersMap[id];
+                                }
+                            } else {
+                                if (!playersMap[id]) {
+                                    const remoteModel = createCharacterModel(data.char || 'Drake');
+                                    scene.add(remoteModel);
+                                    playersMap[id] = remoteModel;
+                                }
+                                playersMap[id].position.set(data.x || 0, 0.8, data.z || 0);
+                                playersMap[id].rotation.y = data.rot || 0;
+                            }
+                        }
+                    });
+                }, (error) => {});
+            });
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            if (gameStarted && playerMesh) {
+                // Movimiento del jugador local
+                const speed = 0.2;
+                if (keys['w'] || keys['arrowup']) {
+                    playerMesh.translateZ(-speed);
+                }
+                if (keys['s'] || keys['arrowdown']) {
+                    playerMesh.translateZ(speed);
+                }
+                if (keys['a'] || keys['arrowleft']) {
+                    playerMesh.rotation.y += 0.05;
+                }
+                if (keys['d'] || keys['arrowright']) {
+                    playerMesh.rotation.y -= 0.05;
+                }
+
+                // Cámara sigue al jugador en tercera persona
+                const camOffset = new THREE.Vector3(0, 4, 7).applyQuaternion(playerMesh.quaternion);
+                camera.position.copy(playerMesh.position).add(camOffset);
+                camera.lookAt(playerMesh.position.clone().add(new THREE.Vector3(0, 1, 0)));
+
+                // Actualizar Balas
+                for (let i = bullets.length - 1; i >= 0; i--) {
+                    const b = bullets[i];
+                    b.position.addScaledVector(b.userData.dir, b.userData.speed);
+
+                    // Colisión balas con zombies
+                    for (let j = zombies.length - 1; j >= 0; j--) {
+                        const z = zombies[j];
+                        if (b.position.distanceTo(z.position) < 1.2) {
+                            scene.remove(z);
+                            zombies.splice(j, 1);
+                            scene.remove(b);
+                            bullets.splice(i, 1);
+                            score += 100;
+                            document.getElementById('score-val').innerText = score;
+                            break;
+                        }
+                    }
+                }
+
+                // Actualizar Zombies (persiguen al jugador local)
+                zombies.forEach((z) => {
+                    z.lookAt(playerMesh.position.x, z.position.y, playerMesh.position.z);
+                    z.translateZ(0.04);
+
+                    // Daño al jugador si el zombie está muy cerca
+                    if (z.position.distanceTo(playerMesh.position) < 1.5) {
+                        hp -= 0.5;
+                        document.getElementById('hp-val').innerText = Math.max(0, Math.floor(hp));
+                        if (hp <= 0) {
+                            alert("¡Has sido devorado por los zombies!");
+                            window.location.reload();
+                        }
+                    }
+                });
+            }
+
+            renderer.render(scene, camera);
+        }
+    </script>
+</body>
+</html>
