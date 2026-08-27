@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Apocalipsis Zombie 2D - Multijugador</title>
+    <title>Apocalipsis Zombie 2D - Solo</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <style>
         body { margin: 0; overflow: hidden; background: #0f172a; color: white; font-family: system-ui, sans-serif; user-select: none; }
@@ -17,7 +17,7 @@
         <div class="flex justify-between items-center bg-slate-900/80 backdrop-blur p-3 rounded-xl border border-slate-700 shadow-lg pointer-events-auto">
             <div>
                 <h1 class="font-black text-red-500 tracking-wider text-lg">ZOMBIE SURVIVAL 2D</h1>
-                <p id="room-status" class="text-xs text-slate-400">Conectando a la red...</p>
+                <p id="room-status" class="text-xs text-slate-400">Modo Supervivencia Local</p>
             </div>
             <div class="flex gap-4 text-center">
                 <div class="bg-red-950/80 border border-red-800/60 px-4 py-1 rounded-lg">
@@ -40,7 +40,7 @@
     <div id="lobby" class="absolute inset-0 bg-slate-950/95 flex flex-col items-center justify-center z-50 p-4">
         <div class="bg-slate-900 border border-slate-800 p-8 rounded-2xl max-w-md w-full shadow-2xl text-center">
             <h2 class="text-3xl font-black text-red-500 mb-1">APOCALIPSIS 2D</h2>
-            <p class="text-xs text-slate-400 mb-6">Sobrevive a las hordas junto a tus compañeros</p>
+            <p class="text-xs text-slate-400 mb-6">Sobrevive a las hordas interminables</p>
             
             <div class="mb-4 text-left">
                 <label class="block text-xs font-bold text-slate-400 uppercase mb-1">Nombre de Superviviente:</label>
@@ -64,18 +64,7 @@
 
     <canvas id="gameCanvas"></canvas>
 
-    <script type="module">
-        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
-        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
-        import { getFirestore, collection, doc, setDoc, onSnapshot, serverTimestamp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
-
-        // Configuración de Firebase
-        const firebaseConfig = JSON.parse(__firebase_config);
-        const app = initializeApp(firebaseConfig);
-        const auth = getAuth(app);
-        const db = getFirestore(app);
-        const appId = typeof __app_id !== 'undefined' ? __app_id : 'zombie-game-2d-default';
-
+    <script>
         let selectedChar = 'Drake';
         let playerName = 'Superviviente';
         let gameActive = false;
@@ -95,13 +84,11 @@
             
             gameActive = true;
             initGameEngine();
-            initFirebaseMultiplayer();
         };
 
         // --- Motor de Juego 2D ---
         let canvas, ctx;
-        let player = { x: 400, y: 300, radius: 15, speed: 3.5 };
-        let remotePlayers = {};
+        let player = { x: 400, y: 300, radius: 15, speed: 4 };
         let bullets = [];
         let zombies = [];
         let score = 0;
@@ -129,9 +116,10 @@
                 shootBullet();
             });
 
+            // Generar oleadas de zombies
             setInterval(() => {
                 if (gameActive) spawnZombie();
-            }, 3000);
+            }, 2000);
 
             gameLoop();
         }
@@ -140,8 +128,6 @@
             if (!canvas) return;
             canvas.width = window.innerWidth;
             canvas.height = window.innerHeight;
-            player.x = canvas.width / 2;
-            player.y = canvas.height / 2;
         }
 
         function spawnZombie() {
@@ -152,7 +138,7 @@
             else if (edge === 2) { zx = -30; zy = Math.random() * canvas.height; }
             else { zx = canvas.width + 30; zy = Math.random() * canvas.height; }
 
-            zombies.push({ x: zx, y: zy, radius: 14, speed: 1.5 });
+            zombies.push({ x: zx, y: zy, radius: 14, speed: 1.8 });
         }
 
         function shootBullet() {
@@ -160,59 +146,9 @@
             bullets.push({
                 x: player.x,
                 y: player.y,
-                dx: Math.cos(angle) * 8,
-                dy: Math.sin(angle) * 8,
+                dx: Math.cos(angle) * 9,
+                dy: Math.sin(angle) * 9,
                 radius: 4
-            });
-        }
-
-        // --- Lógica Multijugador Firebase ---
-        function initFirebaseMultiplayer() {
-            const authenticate = async () => {
-                try {
-                    if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
-                        await signInWithCustomToken(auth, __initial_auth_token);
-                    } else {
-                        await signInAnonymously(auth);
-                    }
-                } catch (err) {}
-            };
-            authenticate();
-
-            onAuthStateChanged(auth, async (user) => {
-                if (!user) return;
-                document.getElementById('room-status').innerText = `ID: ${user.uid.substring(0, 6)} | Rol: ${selectedChar}`;
-
-                const myRef = doc(db, 'artifacts', appId, 'public', 'data', 'user_' + user.uid);
-
-                setInterval(async () => {
-                    if (!gameActive) return;
-                    try {
-                        await setDoc(myRef, {
-                            name: playerName,
-                            char: selectedChar,
-                            x: player.x,
-                            y: player.y,
-                            updated: serverTimestamp()
-                        }, { merge: true });
-                    } catch (e) {}
-                }, 150);
-
-                const collectionRef = collection(db, 'artifacts', appId, 'public', 'data');
-                onSnapshot(collectionRef, (snapshot) => {
-                    snapshot.docChanges().forEach((change) => {
-                        const data = change.doc.data();
-                        const id = change.doc.id;
-
-                        if (id.startsWith('user_') && id !== 'user_' + user.uid) {
-                            if (change.type === 'removed') {
-                                delete remotePlayers[id];
-                            } else {
-                                remotePlayers[id] = data;
-                            }
-                        }
-                    });
-                }, (error) => {});
             });
         }
 
@@ -226,6 +162,7 @@
         }
 
         function update() {
+            // Movimiento del Jugador
             if (keys['w'] || keys['arrowup']) player.y -= player.speed;
             if (keys['s'] || keys['arrowdown']) player.y += player.speed;
             if (keys['a'] || keys['arrowleft']) player.x -= player.speed;
@@ -234,6 +171,7 @@
             player.x = Math.max(player.radius, Math.min(canvas.width - player.radius, player.x));
             player.y = Math.max(player.radius, Math.min(canvas.height - player.radius, player.y));
 
+            // Actualizar balas
             for (let i = bullets.length - 1; i >= 0; i--) {
                 let b = bullets[i];
                 b.x += b.dx;
@@ -250,13 +188,14 @@
                     if (dist < b.radius + z.radius) {
                         zombies.splice(j, 1);
                         bullets.splice(i, 1);
-                        score += 50;
+                        score += 100;
                         document.getElementById('score-display').innerText = score;
                         break;
                     }
                 }
             }
 
+            // Actualizar zombies
             for (let i = zombies.length - 1; i >= 0; i--) {
                 let z = zombies[i];
                 let angle = Math.atan2(player.y - z.y, player.x - z.x);
@@ -265,10 +204,10 @@
 
                 let dist = Math.hypot(player.x - z.x, player.y - z.y);
                 if (dist < player.radius + z.radius) {
-                    hp -= 0.4;
+                    hp -= 0.6;
                     document.getElementById('hp-display').innerText = Math.max(0, Math.floor(hp));
                     if (hp <= 0) {
-                        alert("¡Has sido devorado por la horda!");
+                        alert("¡Has sido devorado por la horda! Puntuación final: " + score);
                         window.location.reload();
                     }
                 }
@@ -279,6 +218,7 @@
             if (!ctx) return;
             ctx.clearRect(0, 0, canvas.width, canvas.height);
 
+            // Cuadrícula de fondo
             ctx.strokeStyle = '#273548';
             ctx.lineWidth = 1;
             const gridSize = 50;
@@ -289,22 +229,7 @@
                 ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(canvas.width, y); ctx.stroke();
             }
 
-            for (let id in remotePlayers) {
-                let rp = remotePlayers[id];
-                ctx.fillStyle = rp.char === 'Drake' ? '#3b82f6' : '#10b981';
-                ctx.beginPath();
-                ctx.arc(rp.x, rp.y, 15, 0, Math.PI * 2);
-                ctx.fill();
-                ctx.lineWidth = 2;
-                ctx.strokeStyle = '#ffffff';
-                ctx.stroke();
-
-                ctx.fillStyle = '#ffffff';
-                ctx.font = '10px sans-serif';
-                ctx.textAlign = 'center';
-                ctx.fillText(`${rp.name} (${rp.char})`, rp.x, rp.y - 22);
-            }
-
+            // Jugador Local
             ctx.fillStyle = selectedChar === 'Drake' ? '#2563eb' : '#059669';
             ctx.beginPath();
             ctx.arc(player.x, player.y, player.radius, 0, Math.PI * 2);
@@ -313,17 +238,20 @@
             ctx.strokeStyle = '#f8fafc';
             ctx.stroke();
 
+            // Línea de mira
             ctx.strokeStyle = 'rgba(255, 255, 255, 0.4)';
             ctx.beginPath();
             ctx.moveTo(player.x, player.y);
             ctx.lineTo(mouse.x, mouse.y);
             ctx.stroke();
 
+            // Nombre Local
             ctx.fillStyle = '#ffffff';
             ctx.font = '11px sans-serif';
             ctx.textAlign = 'center';
-            ctx.fillText(`${playerName} (Tú)`, player.x, player.y - 22);
+            ctx.fillText(`${playerName} (${selectedChar})`, player.x, player.y - 22);
 
+            // Balas
             ctx.fillStyle = '#facc15';
             bullets.forEach(b => {
                 ctx.beginPath();
@@ -331,6 +259,7 @@
                 ctx.fill();
             });
 
+            // Zombies
             ctx.fillStyle = '#166534';
             zombies.forEach(z => {
                 ctx.beginPath();
